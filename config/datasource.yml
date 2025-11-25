@@ -1,0 +1,10 @@
+apiVersion: 1 # 配置文件版本
+
+datasources:
+  - name: Prometheus # 数据源名称
+    type: prometheus # 数据源类型
+    access: proxy # 访问模式(通过Grafana代理)
+    url: http://prometheus:9090 # Prometheus地址(使用Docker服务名)
+    isDefault: true # 设为默认数据源
+    editable: true # 允许在UI中编辑
+    # 注意: 生产环境应设置更安全的认证方式

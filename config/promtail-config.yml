@@ -1,0 +1,131 @@
+# ========================
+# Promtail 配置文件详解
+# ========================
+
+# 服务器配置 - Promtail自身的监控指标
+server:
+  http_listen_port: 9080 # HTTP监控指标端口
+  grpc_listen_port: 0 # 禁用gRPC端口（单机模式不需要）
+
+# 客户端配置 - 定义日志发送目标
+clients:
+  - url: http://loki:3100/loki/api/v1/push # Loki接收端点
+    # 批量发送配置 - 优化网络传输
+    batchwait: 1s # 批量等待时间，收集1秒内的日志一起发送
+    batchsize: 1048576 # 批量大小，达到1MB时立即发送
+    # 重试配置
+    backoff_config:
+      min_period: 100ms # 最小重试间隔
+      max_period: 10s # 最大重试间隔
+      max_retries: 10 # 最大重试次数
+
+# 位置记录配置 - 记录文件读取位置，确保重启后不丢失日志
+positions:
+  filename: /tmp/positions.yaml # 位置记录文件路径
+
+# ========================
+# 日志抓取配置 - 核心部分
+# ========================
+scrape_configs:
+  # Job 1: Docker容器日志收集（主要方式）
+  - job_name: docker-containers
+    # Docker服务发现配置 - 自动发现容器
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock # Docker socket路径
+        refresh_interval: 10s # 服务发现刷新间隔
+
+    # 重新标记配置 - 将Docker元数据转换为Loki标签
+    relabel_configs:
+      # 重新标记1: 从容器名提取服务名称
+      - source_labels: ["__meta_docker_container_name"]
+        regex: "/(.*)" # 正则匹配，去除前面的斜杠
+        target_label: "service" # 目标标签：服务名称
+        action: replace # 替换动作
+
+      # 重新标记2: 从容器名提取服务名称（作为service_name）
+      - source_labels: ["__meta_docker_container_name"]
+        regex: "/(.*)" # 正则匹配，去除前面的斜杠
+        target_label: "service_name" # 目标标签：服务名称
+        action: replace # 替换动作
+
+      # 重新标记3: 从镜像名提取应用名称
+      - source_labels: ["__meta_docker_container_image"]
+        regex: "([^/]+)(/[^:]+)?(:.*)?" # 提取镜像名（去除仓库和标签）
+        target_label: "app"
+        action: replace
+
+      # 重新标记4: 添加环境标签
+      - source_labels: ["__meta_docker_container_label_env"]
+        target_label: "environment"
+        replacement: "development" # 默认值
+        action: replace
+      - source_labels: ["__meta_docker_container_label_ENVIRONMENT"]
+        target_label: "environment"
+        action: replace
+
+      # 重新标记5: 添加项目标签
+      - source_labels: ["__meta_docker_container_label_com_docker_compose_project"]
+        target_label: "project"
+
+      # 重新标记6: 添加服务组标签
+      - source_labels: ["__meta_docker_container_label_service_group"]
+        target_label: "service_group"
+
+      # 重新标记7: 只保留运行中的容器
+      - source_labels: ["__meta_docker_container_status"]
+        regex: "running" # 匹配运行状态
+        action: keep # 保留匹配的容器
+
+      # 重新标记8: 设置Job名称
+      - source_labels: ["__meta_docker_container_name"]
+        regex: "/(.*)"
+        target_label: "job"
+        replacement: "docker-logs" # 固定Job名称
+        action: replace
+
+      # 重新标记9: 设置日志路径（Docker JSON日志文件）
+      - source_labels: ["__meta_docker_container_id"]
+        target_label: "__path__"
+        replacement: "/var/lib/docker/containers/${1}/*.log" # Docker日志文件路径
+        action: replace
+
+    # 流水线阶段 - 日志内容处理
+    pipeline_stages:
+      # 阶段1: 解析Docker JSON日志格式
+      - docker: {} # 自动解析Docker的JSON日志格式
+
+      # 阶段2: 从日志内容中提取JSON字段
+      - json:
+          expressions:
+            level: level # 提取level字段
+            service: service # 提取service字段
+            environment: environment # 提取environment字段
+
+      # 阶段3: 将特定字段设置为标签
+      - labels:
+          level: # 将level字段设为标签
+          service: # 将service字段设为标签
+          environment: # 将environment字段设为标签
+
+      # 阶段4: 使用Docker日志的外部时间戳（避免应用程序时间不正确的问题）
+      - timestamp:
+          source: time
+          format: RFC3339Nano
+
+  # Job 2: 静态文件日志收集（备用方案）
+  - job_name: static-files
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: static-logs # 静态Job名称
+          environment: development
+          __path__: /var/log/app/*.log # 监控的文件路径模式
+
+    # 文件采集配置
+    pipeline_stages:
+      - regex:
+          expression: '^(?P<timestamp>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})'
+      - timestamp:
+          source: timestamp
+          format: "2006-01-02 15:04:05"

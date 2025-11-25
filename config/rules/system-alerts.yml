@@ -1,0 +1,51 @@
+groups:
+  - name: system-alerts
+    rules:
+      # 规则1: 节点宕机告警
+      - alert: NodeDown
+        expr: up{job="node-exporter"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "节点不可用 - {{ $labels.instance }}"
+          description: "节点 {{ $labels.instance }} 已经宕机超过 2 分钟"
+
+      # 规则2: 磁盘空间不足
+      - alert: DiskSpaceLow
+        expr: |
+          (node_filesystem_avail_bytes * 100) / node_filesystem_size_bytes < 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "磁盘空间不足 - {{ $labels.instance }}"
+          description: |
+            {{ $labels.instance }} 的 {{ $labels.mountpoint }} 分区磁盘空间不足 10%
+            剩余空间: {{ $value | humanize }}%
+
+      # 规则3: 高系统负载
+      - alert: HighSystemLoad
+        expr: |
+          node_load1 > (count without(cpu, mode) (node_cpu_seconds_total{mode="idle"})) * 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "高系统负载 - {{ $labels.instance }}"
+          description: |
+            {{ $labels.instance }} 系统负载超过 CPU 核心数的 80%
+            当前负载: {{ $value | humanize }}
+
+      # 规则4: 容器重启频繁
+      - alert: ContainerFrequentRestart
+        expr: |
+          rate(container_start_time_seconds[1h]) * 3600 > 3
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "容器频繁重启 - {{ $labels.container }}"
+          description: |
+            {{ $labels.container }} 在过去1小时内重启超过3次
+            重启次数: {{ $value | humanize }}

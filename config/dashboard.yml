@@ -1,0 +1,11 @@
+apiVersion: 1 # 配置文件版本
+
+providers:
+  - name: "default" # 提供者名称
+    orgId: 1 # 组织ID(1为默认组织)
+    folder: "" # 仪表板文件夹(空字符串为根目录)
+    type: file # 从文件加载
+    disableDeletion: false # 允许删除
+    editable: true # 允许编辑
+    options:
+      path: /var/lib/grafana/dashboards # 仪表板JSON文件路径
